@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: Schedulix
+  datasource:
+    url: jdbc:postgresql://localhost:5432/Schedulix
+    username: Schedulix
+    password: Schedulix
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, metrics
+  endpoint:
+    health:
+      show-details: always
+
+Schedulix:
+  worker:
+    pool-size: 4
+    poll-interval-ms: 1000
+    lease-duration-seconds: 30
+    batch-size: 10

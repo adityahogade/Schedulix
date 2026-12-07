@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: Schedulix
+      POSTGRES_USER: Schedulix
+      POSTGRES_PASSWORD: Schedulix
+    ports:
+      - "5432:5432"
+    volumes:
+      - Schedulix-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U Schedulix"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  Schedulix:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/Schedulix
+      SPRING_DATASOURCE_USERNAME: Schedulix
+      SPRING_DATASOURCE_PASSWORD: Schedulix
+    ports:
+      - "8080:8080"
+
+volumes:
+  Schedulix-pgdata:
