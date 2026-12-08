@@ -1,251 +1,442 @@
-# Schedulix
 
-A distributed job scheduler built in Java and Spring Boot, backed entirely by PostgreSQL. You submit work (right now, later, or on a recurring schedule) and a pool of workers picks it up and runs it, with retries, crash recovery, and metrics built in from day one.
+<div align="center">
 
-I built this as a hands on portfolio project, one commit a day, to actually work through the problems a production job scheduler has to solve instead of just reading about them. If you are looking at this repo's history, you will see it grow layer by layer: domain model first, then the API, then real concurrency, then reliability, then packaging. That is on purpose. Each stage only depends on what came before it.
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:141E30,50:243B55,100:00C6FF&height=230&section=header&text=SCHEDULIX&fontSize=65&fontColor=ffffff&fontAlignY=38&desc=Distributed%20Job%20Scheduler%20%7C%20Reliable%20Background%20Execution&descAlignY=58&descSize=15&animation=fadeIn" width="100%" />
 
-## Table of contents
+<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=18&duration=3000&pause=1000&color=00C6FF&center=true&vCenter=true&width=850&lines=Schedule+Jobs+Now%2C+Later%2C+or+On+Recurring+Schedules;Concurrent+Workers+with+PostgreSQL+Coordination;Retries+with+Exponential+Backoff;Crash+Recovery+%7C+Dead+Letter+Handling;Metrics+with+Micrometer+and+Prometheus" alt="Schedulix animated typing banner" />
 
-- [Why this exists](#why-this-exists)
-- [How it works](#how-it-works)
-- [What it does not do](#what-it-does-not-do-yet)
-- [Tech stack](#tech-stack)
-- [Project structure](#project-structure)
-- [Running it](#running-it)
-- [Using the API](#using-the-api)
-- [Configuration](#configuration)
-- [Testing](#testing)
-- [Status and roadmap](#status-and-roadmap)
-- [Design notes worth reading](#design-notes-worth-reading)
+<br/>
 
+<img src="https://img.shields.io/badge/Java-21-orange?style=for-the-badge&logo=openjdk" />
+<img src="https://img.shields.io/badge/Spring%20Boot-3-6DB33F?style=for-the-badge&logo=springboot" />
+<img src="https://img.shields.io/badge/PostgreSQL-Database-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" />
+<img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
+<img src="https://img.shields.io/badge/Maven-Build-C71A36?style=for-the-badge&logo=apachemaven" />
+<img src="https://img.shields.io/badge/GitHub%20Actions-CI-2088FF?style=for-the-badge&logo=githubactions&logoColor=white" />
 
-## Why this exists
+<br/><br/>
 
-Almost every real backend needs to do work outside the normal request and response cycle. Sending a welcome email after signup. Generating a report at 2am. Cleaning up stale rows once a day. Retrying a flaky call to a third party API without making the user wait for it.
+**A distributed job scheduling system built with Java, Spring Boot, and PostgreSQL.**
 
-Most tutorials skip this entirely and jump straight to CRUD endpoints. Schedulix is the missing piece: the infrastructure that takes a "do this later, and make sure it actually happens" request and turns it into something reliable.
+[Features](#-key-features) •
+[Architecture](#-system-architecture) •
+[Tech Stack](#-technology-stack) •
+[API](#-rest-api) •
+[Installation](#-getting-started) •
+[Testing](#-testing)
 
-I also wanted a project that would hold up under real interview questions. Not "can you build a CRUD app" (everyone can), but "how do you make sure two workers do not grab the same job", "what happens when a worker crashes mid job", and "how do you stop a retry from running a side effect twice". Building the answers to those questions, instead of memorizing them, is the actual point of this repo.
+</div>
 
-## How it works
+---
 
-```
-                     POST /jobs
-                        |
-                        v
-  Client  ----->  REST API  ----->  Postgres "jobs" table
-                                     (this is the source of truth)
-                                          ^
-                                          |  SELECT ... FOR UPDATE SKIP LOCKED
-                                          |
-                              +-----------+-----------+
-                              |                       |
-                        Worker thread 1         Worker thread N
-                        (claims a job,          (claims a job,
-                         runs it, updates        runs it, updates
-                         status)                 status)
-```
+## 🚀 Overview
 
-Postgres plays two roles at once here: it is the durable store for every job, and it is the coordination point that lets several workers poll the same table safely. That second part comes from a single line of SQL, `SELECT ... FOR UPDATE SKIP LOCKED`, which lets multiple workers ask "give me some jobs to do" at the same moment without ever being handed the same row. Normally that kind of coordination needs a separate message broker like RabbitMQ or Kafka. Here it falls out of Postgres for free, which keeps the system smaller and easier to reason about while still being a legitimate way to solve the problem.
+**Schedulix** is a distributed job scheduler designed to execute background tasks immediately, at a specified time, or on a recurring schedule.
 
-The lifecycle of a single job looks like this:
+It allows clients to submit jobs through REST APIs, while a pool of worker threads automatically claims and executes them.
 
-```
-PENDING --> IN_PROGRESS --> SUCCEEDED
-               |
-               +--> (failure, attempts remain) --> PENDING (with backoff delay)
-               |
-               +--> (failure, attempts exhausted) --> DEAD_LETTER
+PostgreSQL acts as both the persistent job store and the coordination mechanism for multiple workers.
 
-PENDING --> CANCELLED   (only allowed while still PENDING)
-```
+The project focuses on solving practical backend engineering challenges:
 
-Recurring jobs are the one exception: instead of ending at SUCCEEDED, a job with a cron expression goes back to PENDING with its next fire time computed automatically, so it keeps running on schedule indefinitely.
+- Concurrent job execution
+- Safe job claiming
+- Retry mechanisms
+- Crash recovery
+- Recurring scheduling
+- Duplicate execution prevention
+- Monitoring and observability
 
-## What it does not do (yet)
+## ✨ Key Features
 
-Being upfront about scope is part of good engineering, so a few things are intentionally out of bounds for this project:
+<table>
+<tr>
+<td width="50%">
 
-- It is not a general purpose message broker. There is no pub/sub and no arbitrary routing between services, it only does scheduled execution.
-- It is not multi tenant or hardened for public facing auth. It assumes a trusted internal team is calling the API, the way an internal tool would.
-- It is not built to scale across multiple data centers. One Postgres instance with several worker processes pointed at it is the target scale, which covers the overwhelming majority of real use cases.
+### ⚡ Job Scheduling
+- Immediate job submission
+- Delayed job execution
+- Cron-based recurring jobs
+- Job status tracking
 
-## Tech stack
+</td>
+<td width="50%">
 
-- Java 21
-- Spring Boot 3 (Web, Data JPA, Validation, Actuator)
-- PostgreSQL, with Flyway for versioned schema migrations
-- Micrometer and Prometheus for metrics
-- cron-utils for parsing cron expressions
-- Docker and Docker Compose for local and reproducible runs
-- GitHub Actions for CI
-- JUnit 5, Mockito, and AssertJ for testing, with Testcontainers for real database integration tests
+### 🔄 Worker Management
+- Concurrent worker pool
+- Configurable thread pool
+- Safe job claiming
+- Multiple worker coordination
 
-## Project structure
+</td>
+</tr>
+<tr>
+<td width="50%">
 
-```
-Schedulix/
-├── .github/
-│   └── workflows/
-│       └── ci.yml                    # builds and tests on every push
-├── src/
-│   ├── main/
-│   │   ├── java/com/Schedulix/
-│   │   │   ├── SchedulixApplication.java        # entry point, enables scheduling
-│   │   │   │
-│   │   │   ├── job/                          # the domain layer
-│   │   │   │   ├── Job.java                  # the core entity, one row per job
-│   │   │   │   ├── JobStatus.java            # the lifecycle states
-│   │   │   │   └── JobService.java           # business rules: create, get, cancel
-│   │   │   │
-│   │   │   ├── repository/
-│   │   │   │   └── JobRepository.java        # database access, including the
-│   │   │   │                                 # SKIP LOCKED claim query
-│   │   │   │
-│   │   │   ├── api/                          # the HTTP layer
-│   │   │   │   ├── JobController.java        # POST/GET/DELETE /jobs
-│   │   │   │   ├── ApiExceptionHandler.java  # turns exceptions into clean HTTP errors
-│   │   │   │   └── dto/
-│   │   │   │       ├── CreateJobRequest.java # what a client is allowed to send
-│   │   │   │       └── JobResponse.java      # what a client is allowed to see
-│   │   │   │
-│   │   │   ├── worker/                       # execution and scheduling
-│   │   │   │   ├── JobHandler.java           # contract for "code that runs a job type"
-│   │   │   │   ├── JobHandlerRegistry.java   # maps a job type string to its handler
-│   │   │   │   ├── LoggingJobHandler.java    # a simple sample handler
-│   │   │   │   ├── CronScheduler.java        # computes next fire time from a cron string
-│   │   │   │   └── ConcurrentJobExecutor.java  # the real worker pool, claiming, retry
-│   │   │   │                                   # with backoff, and dead lettering all live here
-│   │   │   │
-│   │   │   └── config/
-│   │   │       ├── WorkerPoolConfig.java     # the thread pool that runs jobs
-│   │   │       └── QueueMetrics.java         # exposes per status queue depth gauges
-│   │   │
-│   │   └── resources/
-│   │       ├── application.yml               # datasource, worker pool, and lease settings
-│   │       └── db/migration/
-│   │           └── V1__create_jobs_table.sql  # the schema, plus the indexes the
-│   │                                           # claim query relies on
-│   │
-│   └── test/java/com/Schedulix/
-│       ├── job/
-│       │   └── JobServiceTest.java            # create, cancel, and idempotency rules
-│       └── worker/
-│           ├── ConcurrentJobExecutorTest.java       # claim logic
-│           └── ConcurrentJobExecutorRetryTest.java  # retry and dead letter behavior
-│
-├── Dockerfile                  # multi stage build, runs as a non root user
-├── docker-compose.yml          # app plus Postgres, one command to run both
-├── pom.xml
-├── .dockerignore
-├── .gitignore
-└── README.md
+### 🛡️ Reliability
+- Automatic retry mechanism
+- Exponential backoff
+- Crash recovery through leases
+- Dead-letter handling
+- Idempotency enforcement
+
+</td>
+<td width="50%">
+
+### 📊 Monitoring
+- Micrometer metrics
+- Prometheus integration
+- Queue-depth monitoring
+- Execution status counters
+
+</td>
+</tr>
+</table>
+
+## 🏗️ System Architecture
+
+Schedulix uses PostgreSQL as the source of truth for job storage and worker coordination.
+
+```text
+                    CLIENT
+                      |
+                      | POST /jobs
+                      |
+                      v
+                +------------+
+                |  REST API  |
+                +------------+
+                      |
+                      v
+             +------------------+
+             |   PostgreSQL     |
+             |    Jobs Table    |
+             +------------------+
+                      |
+                      |
+          SELECT FOR UPDATE SKIP LOCKED
+                      |
+             +--------+--------+
+             |                 |
+             v                 v
+       +-----------+     +-----------+
+       |  Worker 1 |     |  Worker N |
+       +-----------+     +-----------+
+             |                 |
+             v                 v
+       Execute Job        Execute Job
+             |                 |
+             +--------+--------+
+                      |
+                      v
+               Update Job Status
+                      |
+           +----------+----------+
+           |          |          |
+           v          v          v
+        SUCCESS     RETRY    DEAD LETTER
 ```
 
-Note that the folder names double as the layers in the design: `job` holds the domain and the rules, `repository` holds persistence, `api` holds HTTP, `worker` holds execution, and `config` holds wiring. Each layer only talks to the one directly below it, which is why, for example, adding cron support only touched `worker` and `job`, and never touched `api` at all.
+### Why PostgreSQL?
 
-## Running it
+Instead of introducing a separate message broker, Schedulix uses PostgreSQL's row-locking mechanism.
 
-**With Docker, one command:**
+The query:
 
-```bash
-docker compose up --build
+```sql
+SELECT ... FOR UPDATE SKIP LOCKED
 ```
 
-This builds the app image, starts Postgres, waits for Postgres to actually be healthy before starting Schedulix, and runs the Flyway migration automatically on boot. The API is then available at `http://localhost:8080`.
+allows multiple workers to claim available jobs safely without being assigned the same locked database row.
 
-**Without Docker, if you already have Postgres running locally:**
+This keeps job persistence and worker coordination within one database system.
 
-```bash
-# create a database and user matching src/main/resources/application.yml,
-# or override with environment variables / a local profile
-mvn spring-boot:run
+## 🔄 Job Lifecycle
+
+Each job follows a defined lifecycle.
+
+```text
+             +-------------+
+             |   PENDING   |
+             +-------------+
+                    |
+                    v
+             +-------------+
+             | IN_PROGRESS |
+             +-------------+
+               /         \
+              /           \
+          SUCCESS        FAILURE
+             |               |
+             v               v
+       +-----------+   Attempts Remaining?
+       | SUCCEEDED |       /       \
+       +-----------+     YES        NO
+                          |          |
+                          v          v
+                      PENDING   DEAD_LETTER
+                    (Backoff Delay)
+
+PENDING -----------------> CANCELLED
 ```
 
-## Using the API
+Recurring jobs calculate their next execution time using their cron expression and return to `PENDING` for the next scheduled execution.
 
-Submit a one time job:
+## 🛠️ Technology Stack
+
+| Category | Technology |
+|---|---|
+| Programming Language | Java 21 |
+| Backend Framework | Spring Boot 3 |
+| Web Framework | Spring Web |
+| Persistence | Spring Data JPA |
+| Validation | Spring Validation |
+| Database | PostgreSQL |
+| Database Migration | Flyway |
+| Monitoring | Micrometer |
+| Metrics Visualization | Prometheus |
+| Cron Scheduling | cron-utils |
+| Build Tool | Maven |
+| Containerization | Docker |
+| Container Orchestration | Docker Compose |
+| CI/CD | GitHub Actions |
+| Unit Testing | JUnit 5, Mockito, AssertJ |
+| Integration Testing | Testcontainers (planned) |
+
+## 🔌 REST API
+
+Schedulix provides REST endpoints to manage background jobs.
+
+| HTTP Method | Endpoint | Description |
+|---|---|---|
+| POST | `/jobs` | Submit a new job |
+| GET | `/jobs/{id}` | Retrieve job status |
+| DELETE | `/jobs/{id}` | Cancel a pending job |
+
+### 1. Submit a One-Time Job
 
 ```bash
 curl -X POST http://localhost:8080/jobs \
   -H "Content-Type: application/json" \
   -d '{
-        "type": "log-message",
-        "payload": "hello from Schedulix",
-        "runAt": "2026-08-25T09:00:00Z"
-      }'
+    "type": "log-message",
+    "payload": "hello from Schedulix",
+    "runAt": "2026-08-25T09:00:00Z"
+  }'
 ```
 
-Submit a recurring job (every day at midnight UTC):
+### 2. Submit a Recurring Job
 
 ```bash
 curl -X POST http://localhost:8080/jobs \
   -H "Content-Type: application/json" \
   -d '{
-        "type": "log-message",
-        "payload": "daily heartbeat",
-        "cronExpression": "0 0 0 * * *"
-      }'
+    "type": "log-message",
+    "payload": "daily heartbeat",
+    "cronExpression": "0 0 0 * * *"
+  }'
 ```
 
-Check a job's status:
+### 3. Get Job Status
 
 ```bash
 curl http://localhost:8080/jobs/{id}
 ```
 
-Cancel a job, this only works while it is still PENDING:
+### 4. Cancel a Pending Job
 
 ```bash
 curl -X DELETE http://localhost:8080/jobs/{id}
 ```
 
-## Configuration
+## ⚙️ Worker Configuration
 
-Everything worker related lives under `Schedulix.worker` in `application.yml`:
+Worker settings are configured under `Schedulix.worker` in `application.yml`.
 
-| Setting | Default | What it controls |
-|---|---|---|
-| `pool-size` | 4 | how many threads execute jobs concurrently |
-| `poll-interval-ms` | 1000 | how often the scheduler checks for due jobs |
-| `lease-duration-seconds` | 30 | how long a worker can hold a job before it is considered crashed and reclaimed |
-| `batch-size` | 10 | how many jobs one poll cycle claims at a time |
+| Configuration | Default | Description |
+|---|---:|---|
+| `pool-size` | 4 | Number of worker threads |
+| `poll-interval-ms` | 1000 | Scheduler polling interval |
+| `lease-duration-seconds` | 30 | Worker lease duration |
+| `batch-size` | 10 | Jobs claimed per polling cycle |
 
-Metrics are exposed at `/actuator/prometheus`, including per status queue depth (`Schedulix.jobs.queue_depth`) and counters for executed, succeeded, failed, retried, and dead lettered jobs.
+## 📊 Monitoring & Observability
 
-## Testing
+Schedulix integrates Micrometer and Prometheus for monitoring job execution.
+
+Prometheus metrics endpoint:
+
+```text
+http://localhost:8080/actuator/prometheus
+```
+
+The system exposes:
+
+- Queue depth for each job status
+- Executed job counters
+- Successful execution counters
+- Failed job counters
+- Retried job counters
+- Dead-lettered job counters
+
+## 🐳 Getting Started
+
+### Prerequisites
+
+- Java 21
+- Maven
+- Docker Desktop
+- Git
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/adityahogade/Schedulix.git
+```
+
+### 2. Navigate to the Project
+
+```bash
+cd Schedulix
+```
+
+### 3. Start Using Docker Compose
+
+```bash
+docker compose up --build
+```
+
+Docker Compose starts PostgreSQL, waits for its health check, and then starts the Schedulix application.
+
+Flyway automatically applies the database migration during application startup.
+
+### 4. Access the Application
+
+```text
+http://localhost:8080
+```
+
+## 🧪 Testing
+
+Run the test suite using Maven:
 
 ```bash
 mvn test
 ```
 
-Unit tests cover the business rules in `JobService` (including idempotency) and the claim, retry, and dead letter logic in `ConcurrentJobExecutor`, using mocked repositories so they run fast with no real database needed. A Testcontainers based integration test, which spins up a real disposable Postgres to prove the SKIP LOCKED claiming genuinely prevents double execution under real concurrency, is the next piece being added.
+The documented unit tests cover:
 
-## Status and roadmap
+- Job creation and cancellation
+- Idempotency rules
+- Concurrent job claiming
+- Retry handling
+- Dead-letter behavior
 
-- [x] Domain model (`Job`, `JobStatus`)
-- [x] Schema and Flyway migration
-- [x] REST API: submit, get status, cancel
-- [x] Multi worker pool using the SKIP LOCKED claim query
-- [x] Cron based recurring jobs
+Testcontainers-based integration testing against a real PostgreSQL instance is planned.
+
+## 📁 Project Structure
+
+```text
+Schedulix/
+│
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+│
+├── src/
+│   ├── main/
+│   │   ├── java/com/Schedulix/
+│   │   │
+│   │   ├── job/
+│   │   │   ├── Job.java
+│   │   │   ├── JobStatus.java
+│   │   │   └── JobService.java
+│   │   │
+│   │   ├── repository/
+│   │   │   └── JobRepository.java
+│   │   │
+│   │   ├── api/
+│   │   │   ├── JobController.java
+│   │   │   ├── ApiExceptionHandler.java
+│   │   │   └── dto/
+│   │   │
+│   │   ├── worker/
+│   │   │   ├── JobHandler.java
+│   │   │   ├── JobHandlerRegistry.java
+│   │   │   ├── LoggingJobHandler.java
+│   │   │   ├── CronScheduler.java
+│   │   │   └── ConcurrentJobExecutor.java
+│   │   │
+│   │   └── config/
+│   │       ├── WorkerPoolConfig.java
+│   │       └── QueueMetrics.java
+│   │
+│   └── resources/
+│       ├── application.yml
+│       └── db/migration/
+│           └── V1__create_jobs_table.sql
+│
+├── test/
+│   └── java/com/Schedulix/
+│
+├── Dockerfile
+├── docker-compose.yml
+├── pom.xml
+└── README.md
+```
+
+## 🧠 Important Engineering Decisions
+
+### 1. PostgreSQL Instead of a Message Broker
+
+PostgreSQL provides persistent storage and worker coordination through `SKIP LOCKED`, avoiding the need for an additional message broker for this project's target use case.
+
+### 2. Separate Job Claiming and Execution
+
+Job claiming happens inside a short transaction. Actual job execution happens afterward, preventing long-running tasks from holding database locks.
+
+### 3. Retry Through Rescheduling
+
+Failed jobs return to `PENDING` with a future execution time. This allows retries to reuse the normal job-claiming and execution workflow.
+
+## 📌 Project Status
+
+- [x] Domain model and database migration
+- [x] REST API for job submission, status, and cancellation
+- [x] Multi-worker execution using PostgreSQL `SKIP LOCKED`
+- [x] Cron-based recurring jobs
 - [x] Retry with exponential backoff
-- [x] Idempotency enforcement on job submission
-- [x] Dead letter queue for jobs that exhaust retries
-- [x] Metrics and observability via Micrometer and Prometheus
-- [x] Dockerfile, Docker Compose, and GitHub Actions CI
-- [ ] Testcontainers integration tests against a real Postgres
-- [ ] Simple dashboard for watching jobs run live
+- [x] Idempotency enforcement
+- [x] Dead-letter handling
+- [x] Micrometer and Prometheus metrics
+- [x] Dockerfile and Docker Compose
+- [x] GitHub Actions CI
+- [ ] Testcontainers integration tests against real PostgreSQL
+- [ ] Live job monitoring dashboard
 
-## Design notes worth reading
+## 🔮 Future Enhancements
 
-A few decisions in here were deliberate trade offs, not defaults, and I think they are worth calling out for anyone reading the code:
+- Integration tests with Testcontainers and PostgreSQL
+- Live dashboard for monitoring job execution
 
-**Why Postgres instead of a message queue.** A dedicated broker like RabbitMQ or Kafka is the "expected" answer, but it is also another moving part to run, monitor, and reason about. Since every job already needs to be persisted somewhere for status tracking, using that same store for coordination via `SKIP LOCKED` means one less system in the stack, at the cost of not being a good fit if you ever need cross service pub/sub. For the scheduling use case specifically, that trade is worth it.
+## ⚠️ Current Scope
 
-**Why the claim and the execution are two separate steps.** `claimDueJobs` runs in one short transaction just to mark jobs as claimed, and the actual execution happens afterward, outside that transaction. If both happened in the same transaction, a single slow job would hold a database lock for the entire time it ran, which would stall every other worker trying to claim new work.
+Schedulix focuses on scheduled background job execution rather than general-purpose message brokering.
 
-**Why failures reschedule instead of retrying inline.** When a job fails, it goes back to `PENDING` with a future `runAt` instead of being retried immediately in a loop. That means retries reuse the exact same claim and execution path as a brand new job, so there is no separate retry code path to maintain or get wrong.
+Its documented target is one PostgreSQL instance with multiple worker processes. Multi-tenancy, public-facing authentication hardening, and multi-data-center scaling are outside the current scope.
 
-## License
+---
 
-MIT
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:141E30,50:243B55,100:00C6FF&height=120&section=footer" width="100%" />
+
+### SCHEDULIX
+
+**Reliable Background Job Execution. Coordinated Workers. Resilient Scheduling.**
+
+Built with ❤️ using Java and Spring Boot.
+
+[GitHub Repository](https://github.com/adityahogade/Schedulix)
+
+</div>
